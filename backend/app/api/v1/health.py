@@ -30,9 +30,12 @@ def readiness_snapshot(settings: Settings) -> tuple[bool, dict[str, str]]:
         "text_ai": "configured_unverified" if text_configured else "partially_configured" if text_partial else "not_configured",
         "vision_ai": "configured_unverified" if vision_configured else "partially_configured" if vision_partial else "not_configured",
     }
-    # Integrations are optional in the Stage 2 skeleton. A later stage must add
-    # real dependency checks and decide which integrations are mandatory.
-    return True, checks
+    # Production auth/history depends on Supabase configuration. AI providers
+    # remain optional. This checks configuration only, not connectivity.
+    is_ready = settings.app_env != "production" or supabase_configured
+    if not is_ready:
+        checks["application"] = "not_ready"
+    return is_ready, checks
 
 
 @router.get("/ready")

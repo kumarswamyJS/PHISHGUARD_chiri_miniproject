@@ -82,3 +82,61 @@ A report is `inconclusive`, with `risk_score: null`, when no verified positive-p
 ## Stage 8 readiness
 
 The existing `/api/v1` paths, response field names, credentialed cookie requests, and CSRF contract remain unchanged. Stage 8 can exercise the frontend end to end and align loading, error, and inconclusive-result UX with the unified reports. Never expose the Supabase secret key or model API keys to the browser.
+
+## Stage 9 deployment and operations
+
+`render.yaml` defines a Free FastAPI web service and a static Vite frontend. In Render, select `backend/render.yaml` as the Blueprint file. The API service uses `/health` as Render's liveness check. `/ready` is a separate configuration-readiness endpoint: in production it returns 503 if required Supabase URL/publishable-key configuration is absent; AI providers are optional. It uses `configured_unverified` to avoid claiming a live connection and never emits configuration values. It does not probe Supabase or provider health. Use an external monitor or authenticated smoke checks for dependency reachability; do not point Render's restart-triggering liveness check at an optional provider.
+
+### Routing and cookies
+
+Recommended production topology: bind the frontend and API to custom HTTPS subdomains of the same registrable domain, for example `app.example.com` and `api.example.com`. Set the static service's build-time `VITE_API_BASE_URL=https://api.example.com`. Set API `APP_ORIGINS=https://app.example.com`, and set `TRUSTED_HOSTS` to the API's Render hostname plus `api.example.com` (comma-separated; no scheme or path). Set `SESSION_COOKIE_SECURE=true`, `SESSION_COOKIE_SAMESITE=lax`, and `SESSION_COOKIE_DOMAIN=.example.com` so the frontend can read the intentionally non-HttpOnly CSRF cookie and send `X-CSRF-Token`; session/refresh cookies remain HttpOnly. Use the actual parent domain you control, never the example value. If one origin reverse-proxies `/api` to FastAPI, leave `VITE_API_BASE_URL` and `SESSION_COOKIE_DOMAIN` empty and use same-origin routing. Do not use unrelated `*.onrender.com` frontend and API origins for this double-submit-cookie flow: the browser cannot share the readable CSRF cookie across unrelated sites. Keep HTTPS end-to-end.
+
+The Vite development proxy remains `/api` and `/health` to localhost. `VITE_API_BASE_URL` is a public build-time URL only; it must never contain credentials or keys. The frontend build-time variable is not a backend environment variable.
+
+### Environment variable checklist
+
+Set backend values only in Render's **phishguard-api** service environment. Values marked “required” are necessary for the stated production feature; defaults and optional features are identified explicitly. `SUPABASE_SECRET_KEY` is not used by ordinary auth/history flows and should normally remain unset. Render's `sync: false` entries are entered in the Render dashboard during setup; do not put their values into `render.yaml`.
+
+| Variable(s) | Scope | Requirement | Production notes |
+|---|---|---|---|
+| `APP_ENV`, `APP_NAME`, `API_PREFIX`, `LOG_LEVEL`, `LOG_FORMAT` | Backend | Required operational settings (defaults shown in `render.yaml`) | Use `production`, `/api/v1`, `INFO`, and `json`; don't enable body/debug logging. |
+| `APP_ORIGINS`, `TRUSTED_HOSTS` | Backend | Required | Exact frontend origin(s), comma-separated; allowed API hostnames only, without scheme. Avoid wildcard CORS. |
+| `REQUEST_TIMEOUT_SECONDS`, `MAX_UPLOAD_BYTES`, `MAX_TEXT_CHARS` | Backend | Optional overrides; defaults 30s, 8 MiB, 20,000 chars | Keep limits bounded; coordinate frontend timeout with cold starts. |
+| `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_ANALYSIS_REQUESTS`, `RATE_LIMIT_ANALYSIS_WINDOW_SECONDS` | Backend | Optional overrides; defaults 60/60s and 10/3600s | Current in-process limits reset on cold starts and are not a distributed quota control. |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Backend only | Required for auth/history | Use project URL and publishable/anon client key. Never place server credentials in Vite variables. |
+| `SUPABASE_SECRET_KEY` | Backend only | Optional; unused for normal flows | Keep unset unless a documented server-admin operation is later added; it bypasses RLS. |
+| `SUPABASE_CONNECT_TIMEOUT_SECONDS`, `SUPABASE_READ_TIMEOUT_SECONDS` | Backend | Optional; defaults 5s/15s | Bound outbound Supabase calls. |
+| `SESSION_COOKIE_NAME`, `SESSION_REFRESH_COOKIE_NAME`, `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_SAMESITE`, `SESSION_COOKIE_DOMAIN`, `CSRF_COOKIE_NAME`, `CSRF_HEADER_NAME`, `SESSION_REFRESH_MAX_AGE_SECONDS` | Backend | Required production policy (names/defaults in `render.yaml`) | HTTPS requires Secure; `lax` plus shared parent cookie domain for same-site subdomains. Preserve `phishguard_csrf` and `X-CSRF-Token`. Domain blank for a true single origin; otherwise parent domain shared by frontend/API. |
+| `AUTH_REDIRECT_URL` | Backend | Required for custom auth email links; otherwise optional | Configure Supabase redirect allow-list and this value to the frontend reset/callback route. The current reset UI expects `email` and `token`; make recovery template pass a compatible token value. Signup confirmation needs a callback exchange not currently implemented; enable auto-confirm only for a deliberate demo policy. |
+| `REPORT_RETENTION_DAYS` | Backend | Optional; default 90 | Expiry hides history rows; configure a scheduled SQL purge for physical deletion. |
+| `GROQ_API_KEY`, `GROQ_MODEL_TEXT` | Backend only | Optional feature; both needed for text AI | Missing config degrades to deterministic-only analysis. Choose model according to current Groq availability, rate limits, and data terms. |
+| `GROQ_MODEL_TEXT_FALLBACK` | Backend only | Optional | Fallback model after bounded primary failure. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL_VISION` | Backend only | Optional feature; both needed for vision | Screenshot image is sent to Google when enabled. Review current free-tier data use before enabling sensitive uploads. |
+| `GEMINI_MODEL_VISION_FALLBACK` | Backend only | Optional | Fallback model after bounded primary failure. |
+| `AI_CONNECT_TIMEOUT_SECONDS`, `AI_READ_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_MAX_OUTPUT_TOKENS` | Backend | Optional; defaults 5s, 45s, 1 retry, 1024 tokens | Keep bounded; provider failures/rate limits must degrade without false “safe” results. |
+| `RISK_RULESET_VERSION`, `RISK_BAND_GUARDED_MIN`, `RISK_BAND_MEDIUM_MIN`, `RISK_BAND_HIGH_MIN`, `RISK_BAND_CRITICAL_MIN` | Backend | Optional; provisional defaults in `.env.example` | Thresholds strictly increase. Scores are uncalibrated heuristics; inconclusive has a null score. |
+| `VITE_API_BASE_URL` | Frontend build-time only | Required for separate API origin; blank for same-origin proxy | Public API origin such as `https://api.example.com`; contains no secret. Render static service builds it into the bundle. |
+
+The complete supported defaults are listed in `backend/.env.example`; frontend build-time configuration is listed in `frontend/.env.example`. No `.env` file is deployed or committed.
+
+### Render Free and Supabase setup
+
+Free web instances can sleep after inactivity and have cold starts. Browser/API timeouts and user-facing retry affordances should account for wake-up delay; the first request may be slow. The filesystem is ephemeral and no persistent disk is configured: do not use local files for database, sessions, uploads, or durable logs. Render Free blocks outbound SMTP on ports 25, 465, and 587; Supabase Auth handles its own email delivery, subject to its current quotas and production email configuration. For reliable production email, configure a supported custom SMTP provider through Supabase rather than sending mail from this service.
+
+Before accepting users, create/configure the Supabase project, run `backend/migrations/001_initial_schema.sql` in its SQL editor or migration pipeline, and verify RLS is enabled and policies restrict profile/report rows to `auth.uid()`. The API uses the caller's JWT for user-owned rows; do not replace this with the secret key. Set Supabase Site URL and allowed redirect URLs to the deployed frontend reset/callback URLs. Confirm whether signup confirmation is enabled and align templates as described above. Configure a scheduled database purge for expired `analysis_reports`; API filtering alone is not physical retention enforcement. Supabase free-tier quotas/pausing/backups and database availability can change; review the current plan limits and maintain independent backups before production data.
+
+Groq and Gemini names, pricing, free quotas, retention/data-use policies, and rate limits may change. Check their current provider terms before enabling either integration. Groq receives submitted URL/message analysis inputs when configured; Gemini receives screenshot bytes when configured. PHISHGUARD does not persist or log these raw inputs, but provider processing remains an external disclosure.
+
+### Deployment verification
+
+After Render deploys, substitute the real service origins below. `/health` should return `200` with `{"status":"ok"}`. `/ready` returns configuration labels only; `configured_unverified` is not proof of connectivity. A production API should report Supabase as configured. The unauthenticated `/api/v1/me` intentionally returns `401` and seeds `phishguard_csrf`; inspect only cookie names/attributes, never print cookie values. Then validate a real signup/login and history round trip in a test account, plus recovery-email redirect, from the frontend origin.
+
+```powershell
+$api = "https://api.example.com"
+Invoke-RestMethod "$api/health"
+Invoke-WebRequest "$api/ready" | Select-Object StatusCode, Content
+Invoke-WebRequest "$api/api/v1/me" -SessionVariable pgSession | Select-Object StatusCode
+$pgSession.Cookies.GetCookies([uri]$api) | ForEach-Object { "$($_.Name): Secure=$($_.Secure); HttpOnly=$($_.HttpOnly); SameSite=$($_.SameSite); Domain=$($_.Domain)" }
+```
+
+The expected `/api/v1/me` status is 401 when signed out; the response should set the CSRF cookie. For cross-origin browser testing, open the app at its exact configured origin and use developer tools' Network/Application panels to confirm credentialed requests and cookie scope without copying token values.

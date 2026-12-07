@@ -16,6 +16,7 @@ export class ApiError extends Error {
 
 export type ApiRequestInit = RequestInit & { timeoutMs?: number };
 const csrfName = "phishguard_csrf";
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
 function csrfValue(): string {
   const part = document.cookie.split("; ").find((item) => item.startsWith(csrfName + "="));
@@ -45,7 +46,7 @@ export async function api<T>(path: string, init: ApiRequestInit = {}): Promise<T
   const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
 
   try {
-    const response = await fetch(path, {
+    const response = await fetch(`${apiBaseUrl}${path}`, {
       ...requestInit,
       headers,
       credentials: "include",

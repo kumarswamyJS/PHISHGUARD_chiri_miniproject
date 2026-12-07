@@ -38,3 +38,21 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(body["checks"]["database"], "configured_unverified")
         self.assertEqual(body["checks"]["text_ai"], "configured_unverified")
 
+    def test_production_requires_supabase_configuration_but_not_optional_ai(self):
+        settings = Settings(_env_file=None, app_env="production", supabase_url="", supabase_publishable_key="")
+        response = self.get_ready(settings)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.parsed_json["checks"]["application"], "not_ready")
+
+        configured = Settings(
+            _env_file=None,
+            app_env="production",
+            supabase_url="https://db.example.invalid",
+            supabase_publishable_key="public-placeholder",
+            groq_api_key="",
+            gemini_api_key="",
+        )
+        response = self.get_ready(configured)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.parsed_json["checks"]["text_ai"], "not_configured")
+
