@@ -17,7 +17,7 @@ React, TypeScript, and Vite interface for PHISHGUARD.
 
 Vite proxies `/api` and `/health` to the backend. Provider keys belong only in backend environment settings; never add them to frontend variables.
 
-For production when the API has a separate origin, set the public build-time variable `VITE_API_BASE_URL` (see `.env.example`) to the API origin, with no trailing slash. Configure the API for the exact frontend origin and same-site HTTPS cookie sharing as described in `backend/README.md`. This value is an origin, not a credential; do not put secrets in `VITE_*` variables.
+For production on Vercel, keep `VITE_API_BASE_URL` unset/blank. The checked-in `vercel.json` proxies relative `/api/*` requests to the Render API and keeps browser requests on the Vercel origin. This allows the existing readable CSRF cookie and `X-CSRF-Token` flow to work without a paid custom domain. Never put secrets in `VITE_*` variables.
 
 ## Analysis and privacy
 
