@@ -20,7 +20,9 @@ services:
       - key: SESSION_COOKIE_SECURE
         value: "true"
       - key: SESSION_COOKIE_SAMESITE
-        value: none
+        value: lax
+      - key: SESSION_COOKIE_DOMAIN
+        sync: false
       - key: SESSION_COOKIE_NAME
         value: phishguard_session
       - key: SESSION_REFRESH_COOKIE_NAME
@@ -36,9 +38,9 @@ services:
       - key: SUPABASE_SECRET_KEY
         sync: false
       - key: APP_ORIGINS
-        value: https://phishguard-web.onrender.com
+        sync: false
       - key: TRUSTED_HOSTS
-        value: phishguard-chiri-miniproject-api.onrender.com
+        sync: false
       - key: GROQ_MODEL_TEXT
         value: llama-3.1-8b-instant
       - key: GROQ_API_KEY
@@ -56,7 +58,7 @@ services:
     staticPublishPath: dist
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://phishguard-chiri-miniproject-api.onrender.com
+        sync: false
     routes:
       - type: rewrite
         source: /*
